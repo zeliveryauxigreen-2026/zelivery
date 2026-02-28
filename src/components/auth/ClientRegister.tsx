@@ -85,38 +85,50 @@ export function ClientRegister() {
 
     setLoading(true);
     try {
+      console.log('📝 Cliente: Iniciando cadastro...');
+
       // 1. Criar conta no Supabase Auth
+      console.log('🔐 Criando conta de autenticação...');
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: form.email,
         password: form.password,
       });
 
-      if (authError) throw authError;
+      if (authError) throw new Error(`Auth error: ${authError.message}`);
       const userId = authData.user?.id;
-      if (!userId) throw new Error('Erro ao criar usuário');
+      if (!userId) throw new Error('Erro ao criar usuário - ID vazio');
+
+      console.log('✅ Conta criada:', userId);
 
       // 2. Upload da foto
       let avatarUrl: string | null = null;
       if (avatarFile) {
         try {
+          console.log('📸 Fazendo upload da foto...');
           const ext = avatarFile.name.split('.').pop();
           const path = `avatars/${userId}.${ext}`;
+          
           const { error: uploadError } = await supabase.storage
             .from('avatars')
             .upload(path, avatarFile, { upsert: true });
 
-          if (!uploadError) {
+          if (uploadError) {
+            console.warn('⚠️ Erro upload:', uploadError);
+            // Continua mesmo sem foto
+          } else {
             const { data: urlData } = supabase.storage
               .from('avatars')
               .getPublicUrl(path);
             avatarUrl = urlData.publicUrl;
+            console.log('✅ Foto enviada:', avatarUrl);
           }
         } catch (e) {
-          console.warn('Erro ao fazer upload de foto:', e);
+          console.warn('⚠️ Erro ao fazer upload de foto:', e);
         }
       }
 
       // 3. Salvar dados
+      console.log('💾 Salvando dados no banco...');
       const phoneClean = unMask(form.phone);
       const userData: ClientUserData = {
         id: userId,
@@ -125,33 +137,53 @@ export function ClientRegister() {
         phone: phoneClean,
         role: 'CLIENT',
         avatar_url: avatarUrl,
-        bio: '',  // ← Para perfil tipo Instagram
-        approved: true,  // ← Cliente já é ativo
+        bio: '',
+        approved: true,
       };
 
+      console.log('📋 Dados a inserir:', userData);
       const { error: dbError } = await supabase.from('users').insert([userData] as any);
-      if (dbError) throw dbError;
+      
+      if (dbError) {
+        console.error('❌ Erro ao inserir na tabela users:', dbError);
+        throw new Error(`Erro BD: ${dbError.message}`);
+      }
+
+      console.log('✅ Dados salvos no BD');
 
       // 4. Login automático após cadastro
+      console.log('🔑 Fazendo login automático...');
       const { error: loginError } = await supabase.auth.signInWithPassword({
         email: form.email,
         password: form.password,
       });
 
-      if (loginError) throw loginError;
+      if (loginError) {
+        console.error('❌ Erro ao fazer login:', loginError);
+        throw new Error(`Login error: ${loginError.message}`);
+      }
+
+      console.log('✅ Login realizado com sucesso');
 
       // 5. Ir para dashboard
       toast.success('Cadastro realizado com sucesso!');
+      console.log('🚀 Redirecionando para dashboard...');
       setView('client-dashboard');
 
     } catch (err: any) {
-      console.error(err);
-      if (err.message?.includes('already registered')) {
+      console.error('❌ ERRO FINAL:', err);
+      const errorMsg = err?.message || err?.toString() || 'Erro desconhecido';
+      
+      if (errorMsg?.includes('already')) {
         toast.error('Este email já está cadastrado.');
-      } else if (err.message?.includes('duplicate')) {
+      } else if (errorMsg?.includes('duplicate')) {
         toast.error('Este email já existe. Tente outro.');
+      } else if (errorMsg?.includes('Auth')) {
+        toast.error('Erro ao criar conta: ' + errorMsg);
+      } else if (errorMsg?.includes('Erro BD')) {
+        toast.error('Erro ao salvar dados: Verifique as permissões no Supabase');
       } else {
-        toast.error('Erro no cadastro. Tente novamente.');
+        toast.error('Erro no cadastro: ' + errorMsg);
       }
     } finally {
       setLoading(false);
