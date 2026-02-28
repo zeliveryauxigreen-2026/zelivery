@@ -1,4 +1,6 @@
 export type UserRole = 'CLIENT' | 'DELIVERER' | 'ADMIN';
+export type RideStatus = 'pending' | 'accepted' | 'in_transit' | 'delivered' | 'cancelled' | 'completed';
+export type CargoType = 'Pedidos' | 'Documentos' | 'Encomendas' | 'Eletrônicos' | 'Frágil' | 'Perecível' | 'Volumoso' | 'Outros';
 
 export interface User {
   id: string;
@@ -12,6 +14,12 @@ export interface User {
   createdAt: string;
 }
 
+export interface DelivererLocation {
+  lat: number;
+  lng: number;
+  timestamp: number;
+}
+
 export interface Ride {
   id: string;
   clientId: string;
@@ -22,6 +30,10 @@ export interface Ride {
   delivererPhone?: string;
   origin: string;
   destination: string;
+  originLat?: number;
+  originLng?: number;
+  destLat?: number;
+  destLng?: number;
   cargoType: string;
   description?: string;
   distance: number;
@@ -29,29 +41,79 @@ export interface Ride {
   value: number;
   delivererEarnings: number;
   platformFee: number;
-  status: 'pending' | 'accepted' | 'in_transit' | 'delivered' | 'cancelled';
+  status: RideStatus;
   confirmationCode?: string;
   createdAt: string;
+  updatedAt?: string;
+  delivererLocations?: DelivererLocation[];
 }
 
 export interface PriceBreakdown {
-  distance: number;
-  duration: number;
-  baseFare: number;
-  distanceFare: number;
-  cargoMultiplier: number;
   subtotal: number;
   platformFee: number;
-  delivererEarnings: number;
-  totalPrice: number;
+  delivererEarning: number;
+  total: number;
+  distanceKm: number;
+  durationMinutes?: number;
+  isEstimate?: boolean;
+}
+
+export interface DistanceResult {
+  distanceKm: number;
+  durationMinutes: number;
+  origin: string;
+  destination: string;
+  isEstimate?: boolean;
+}
+
+export interface Coordinates {
+  lat: number;
+  lng: number;
+}
+
+export interface CreateRideData {
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  origin: string;
+  destination: string;
+  cargoType: CargoType;
+  cargoDescription?: string;
+  distance: number;
+  duration: number;
+  price: number;
+}
+
+export interface ClientRegisterData {
+  email: string;
+  password: string;
+  confirmPassword: string;
+  fullName: string;
+  phone: string;
+}
+
+export interface DelivererRegisterData {
+  email: string;
+  password: string;
+  confirmPassword: string;
+  fullName: string;
+  phone: string;
+  cpf: string;
+  document: string;
 }
 
 export type AppView =
   | 'landing'
   | 'login'
+  | 'client-login'
+  | 'client-register'
   | 'register'
   | 'client-dashboard'
   | 'create-ride'
+  | 'payment'
   | 'ride-tracking'
   | 'deliverer-dashboard'
-  | 'admin-dashboard';
+  | 'available-rides'
+  | 'active-delivery'
+  | 'earnings'
+  | 'profile';

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import type { User, Ride, AppView } from '../types';
-import { MOCK_USERS, MOCK_RIDES, MOCK_PASSWORDS } from '../services/mockData';
 
 interface AppState {
   // Navigation
@@ -9,59 +9,51 @@ interface AppState {
 
   // Auth
   currentUser: User | null;
-  login: (email: string, password: string) => boolean;
-  logout: () => void;
+  setCurrentUser: (user: User | null) => void;
+  clearSession: () => void;
 
   // Rides
   rides: Ride[];
+  setRides: (rides: Ride[]) => void;
   addRide: (ride: Ride) => void;
   updateRide: (id: string, updates: Partial<Ride>) => void;
+  currentRideId: string | null;
+  setCurrentRideId: (id: string | null) => void;
 
-  // Admin
-  users: User[];
-  approveDeliverer: (id: string) => void;
+  // Loading
+  isLoading: boolean;
+  setIsLoading: (loading: boolean) => void;
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
-  view: 'landing',
-  setView: (view) => set({ view }),
+export const useAppStore = create<AppState>()(
+  persist(
+    (set) => ({
+      view: 'landing',
+      setView: (view) => set({ view }),
 
-  currentUser: null,
-  login: (email, password) => {
-    // Secret admin access: email='admin', password='1234'
-    if (email === 'admin' && password === '1234') {
-      const adminUser = MOCK_USERS.find((u) => u.role === 'ADMIN');
-      if (adminUser) {
-        set({ currentUser: adminUser, view: 'admin-dashboard' });
-        return true;
-      }
+      currentUser: null,
+      setCurrentUser: (user) => set({ currentUser: user }),
+      clearSession: () => set({ currentUser: null, view: 'landing', rides: [] }),
+
+      rides: [],
+      setRides: (rides) => set({ rides }),
+      addRide: (ride) => set((state) => ({ rides: [ride, ...state.rides] })),
+      updateRide: (id, updates) =>
+        set((state) => ({
+          rides: state.rides.map((r) => (r.id === id ? { ...r, ...updates } : r)),
+        })),
+      currentRideId: null,
+      setCurrentRideId: (id) => set({ currentRideId: id }),
+
+      isLoading: false,
+      setIsLoading: (loading) => set({ isLoading: loading }),
+    }),
+    {
+      name: 'zelivery-store',
+      partialize: (state) => ({
+        currentUser: state.currentUser,
+        rides: state.rides,
+      }),
     }
-
-    const user = MOCK_USERS.find((u) => u.email === email);
-    if (user && MOCK_PASSWORDS[email] === password) {
-      set({ currentUser: user });
-      // Navigate to appropriate dashboard
-      if (user.role === 'CLIENT') set({ view: 'client-dashboard' });
-      else if (user.role === 'DELIVERER') set({ view: 'deliverer-dashboard' });
-      else if (user.role === 'ADMIN') set({ view: 'admin-dashboard' });
-      return true;
-    }
-    return false;
-  },
-  logout: () => set({ currentUser: null, view: 'landing' }),
-
-  rides: [...MOCK_RIDES],
-  addRide: (ride) => set((state) => ({ rides: [ride, ...state.rides] })),
-  updateRide: (id, updates) =>
-    set((state) => ({
-      rides: state.rides.map((r) => (r.id === id ? { ...r, ...updates } : r)),
-    })),
-
-  users: [...MOCK_USERS],
-  approveDeliverer: (id) =>
-    set((state) => ({
-      users: state.users.map((u) =>
-        u.id === id ? { ...u, approved: true } : u
-      ),
-    })),
-}));
+  )
+);
