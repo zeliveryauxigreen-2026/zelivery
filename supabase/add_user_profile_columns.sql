@@ -2,12 +2,16 @@
 -- Adiciona colunas necessárias para perfis Instagram-style
 
 ALTER TABLE public.users
+ADD COLUMN IF NOT EXISTS address TEXT,
 ADD COLUMN IF NOT EXISTS cpf VARCHAR(14),
 ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '',
 ADD COLUMN IF NOT EXISTS rating DECIMAL(3,2) DEFAULT 5.00,
 ADD COLUMN IF NOT EXISTS completed_orders INTEGER DEFAULT 0;
 
 -- Comentários descritivos
+COMMENT ON COLUMN public.users.address IS
+  'Endereço do entregador (apenas para deliverers). Usado para logística interna.';
+
 COMMENT ON COLUMN public.users.cpf IS
   'CPF do entregador (apenas para deliverers). NUNCA é mostrado publicamente.';
 

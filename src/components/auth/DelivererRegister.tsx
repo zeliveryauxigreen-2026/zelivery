@@ -31,6 +31,7 @@ export function DelivererRegister() {
     email: '',
     password: '',
     phone: '',
+    address: '',
     cpf: '',
   });
 
@@ -95,9 +96,20 @@ export function DelivererRegister() {
   const validateStep2 = () => {
     const errs: Record<string, string> = {};
     
+    if (!form.address.trim()) {
+      errs.address = 'Endereço obrigatório';
+    }
+    
     if (!validateCPF(form.cpf)) {
       errs.cpf = 'CPF inválido';
     }
+    
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const validateStep3 = () => {
+    const errs: Record<string, string> = {};
     
     if (workHours.length === 0) {
       errs.workHours = 'Selecione pelo menos um horário';
@@ -108,7 +120,7 @@ export function DelivererRegister() {
   };
 
   const handleSubmit = async () => {
-    if (!validateStep2()) return;
+    if (!validateStep3()) return;
 
     setLoading(true);
     try {
@@ -152,7 +164,8 @@ export function DelivererRegister() {
         email: form.email,
         full_name: form.full_name,
         phone: phoneClean,
-        cpf: cpfClean,                // ← Salvo no BD
+        address: form.address,
+        cpf: cpfClean,                // ← Salvo no BD, NUNCA público
         role: 'DELIVERER',
         approved: false,               // ← Aguarda aprovação manual
         avatar_url: avatarUrl,
@@ -168,14 +181,14 @@ export function DelivererRegister() {
         name: form.full_name,
         phone: form.phone,
         email: form.email,
-        address: '(Entregar em testes)', // ← Placeholder
+        address: form.address,
         workHours: workHours.join(', '),
         avatarUrl: avatarUrl ?? 'Sem foto',
         userId: userId,
       });
 
       // 5. Ir para tela de aguardando aprovação
-      setStep(3);
+      setStep(4);
 
     } catch (err: any) {
       console.error(err);
@@ -191,8 +204,8 @@ export function DelivererRegister() {
     }
   };
 
-  // PASSO 3 — Aguardando aprovação
-  if (step === 3) {
+  // PASSO 4 — Aguardando aprovação
+  if (step === 4) {
     return (
       <div className="min-h-screen bg-[#0f172a] flex items-center justify-center p-4">
         <div className="max-w-sm w-full text-center">
@@ -245,6 +258,13 @@ export function DelivererRegister() {
             <p className="text-slate-500 text-xs">Foto de perfil <span className="text-red-400">*</span></p>
           </div>
 
+          {/* Info */}
+          <div className="bg-slate-800 rounded-xl p-3 mb-2">
+            <p className="text-slate-400 text-sm">
+              <span className="text-white font-semibold">Passo 1/3:</span> Dados pessoais
+            </p>
+          </div>
+
           {/* Campos básicos */}
           <Input 
             label="Nome completo *" 
@@ -261,6 +281,15 @@ export function DelivererRegister() {
             error={errors.email} 
             type="email" 
             placeholder="seu@email.com" 
+          />
+
+          <Input 
+            label="Número (WhatsApp) *" 
+            value={form.phone} 
+            onChange={e => set('phone', e.target.value)} 
+            error={errors.phone} 
+            placeholder="(63) 9 0000-0000" 
+            maxLength="15"
           />
 
           {/* Senha com toggle */}
@@ -282,19 +311,9 @@ export function DelivererRegister() {
             </button>
           </div>
 
-          <Input 
-            label="WhatsApp *" 
-            value={form.phone} 
-            onChange={e => set('phone', e.target.value)} 
-            error={errors.phone} 
-            placeholder="(63) 9 0000-0000" 
-            maxLength="15"
-          />
-
           <Button
             variant="primary" 
             size="lg"
-            disabled={Object.keys(errors).length > 0 && !form.full_name}
             onClick={() => { if (validateStep1()) setStep(2); }}
           >
             Próximo →
@@ -302,14 +321,22 @@ export function DelivererRegister() {
         </div>
       )}
 
-      {/* PASSO 2 — CPF e Horários */}
+      {/* PASSO 2 — Endereço e CPF */}
       {step === 2 && (
         <div className="space-y-4">
           <div className="bg-slate-800 rounded-xl p-3 mb-4">
             <p className="text-slate-400 text-sm">
-              <span className="text-white font-semibold">Passo 2/2:</span> CPF e horários de trabalho
+              <span className="text-white font-semibold">Passo 2/3:</span> Endereço e documentação
             </p>
           </div>
+
+          <Input 
+            label="Endereço *" 
+            value={form.address} 
+            onChange={e => set('address', e.target.value)} 
+            error={errors.address} 
+            placeholder="Rua, número, complemento" 
+          />
 
           <Input 
             label="CPF *" 
@@ -319,10 +346,35 @@ export function DelivererRegister() {
             placeholder="000.000.000-00" 
             maxLength="14"
           />
+          <p className="text-slate-500 text-xs">⚠️ CPF será salvo em segurança e nunca mostrado publicamente</p>
+
+          <div className="flex gap-3 pt-2">
+            <Button variant="outline" onClick={() => setStep(1)} className="flex-1">
+              ← Voltar
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => { if (validateStep2()) setStep(3); }}
+              className="flex-1"
+            >
+              Próximo →
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* PASSO 3 — Horários */}
+      {step === 3 && (
+        <div className="space-y-4">
+          <div className="bg-slate-800 rounded-xl p-3 mb-4">
+            <p className="text-slate-400 text-sm">
+              <span className="text-white font-semibold">Passo 3/3:</span> Horários de trabalho
+            </p>
+          </div>
 
           <div>
-            <p className="text-slate-300 font-semibold mb-1">Horários disponíveis *</p>
-            <p className="text-slate-500 text-sm mb-3">Selecione quando você pode trabalhar</p>
+            <p className="text-slate-300 font-semibold mb-1">Quando você quer trabalhar? *</p>
+            <p className="text-slate-500 text-sm mb-3">Selecione os horários disponíveis</p>
             <div className="space-y-2">
               {WORK_HOURS.map(hour => (
                 <button
@@ -342,14 +394,14 @@ export function DelivererRegister() {
           </div>
 
           <div className="flex gap-3 pt-2">
-            <Button variant="outline" onClick={() => setStep(1)} className="flex-1">
+            <Button variant="outline" onClick={() => setStep(2)} className="flex-1">
               ← Voltar
             </Button>
             <Button
               variant="primary"
               onClick={handleSubmit}
               loading={loading}
-              disabled={!validateCPF(form.cpf) || workHours.length === 0}
+              disabled={workHours.length === 0}
               className="flex-1"
             >
               {loading ? 'Enviando...' : 'Cadastrar 🚀'}
