@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { FaEye, FaEyeSlash } from 'react-icons/fa';
 import { supabase } from '../../lib/supabase';
 import { useAppStore } from '../../store';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
-import { Spinner } from '../ui/Spinner';
 import { validators } from '../../utils/validators';
 import { sendDelivererApprovalWhatsApp } from '../../services/whatsapp.service';
+import { maskPhone, maskCPF, unMask, validateCPF, validatePhone } from '../../utils/masks';
 import toast from 'react-hot-toast';
 
 const WORK_HOURS = [
@@ -19,27 +20,34 @@ const WORK_HOURS = [
 export function DelivererRegister() {
   const { setView } = useAppStore();
 
-  const [step, setStep] = useState(1); // 1=dados pessoais, 2=horários, 3=aguardando
+  const [step, setStep] = useState(1); // 1=dados, 2=CPF+horários, 3=aguardando
   const [loading, setLoading] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   const [form, setForm] = useState({
-    full_name:   '',
-    email:       '',
-    password:    '',
-    phone:       '',
-    address:     '',
-    neighborhood:'',
-    city:        'Araguaína',
-    state:       'TO',
+    full_name: '',
+    email: '',
+    password: '',
+    phone: '',
+    cpf: '',
   });
 
   const [workHours, setWorkHours] = useState<string[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const set = (field: string, value: string) => {
-    setForm(prev => ({ ...prev, [field]: value }));
+    let finalValue = value;
+    
+    // Aplicar máscaras
+    if (field === 'phone') {
+      finalValue = maskPhone(value);
+    } else if (field === 'cpf') {
+      finalValue = maskCPF(value);
+    }
+    
+    setForm(prev => ({ ...prev, [field]: finalValue }));
     setErrors(prev => ({ ...prev, [field]: '' }));
   };
 
@@ -58,21 +66,49 @@ export function DelivererRegister() {
 
   const validateStep1 = () => {
     const errs: Record<string, string> = {};
-    if (!form.full_name.trim())       errs.full_name    = 'Nome obrigatório';
-    if (!validators.email(form.email)) errs.email       = 'Email inválido';
-    if (!validators.password(form.password)) errs.password = 'Mínimo 6 caracteres';
-    if (!validators.phone(form.phone)) errs.phone       = 'Telefone inválido (10-11 dígitos)';
-    if (!form.address.trim())          errs.address     = 'Endereço obrigatório';
-    if (!form.neighborhood.trim())     errs.neighborhood = 'Bairro obrigatório';
+    
+    // Validar foto (obrigatória)
+    if (!avatarFile) {
+      errs.avatar = 'Foto de perfil obrigatória';
+    }
+    
+    if (!form.full_name.trim()) {
+      errs.full_name = 'Nome completo obrigatório';
+    }
+    
+    if (!validators.email(form.email)) {
+      errs.email = 'Email inválido';
+    }
+    
+    if (!validators.password(form.password)) {
+      errs.password = 'Mínimo 6 caracteres';
+    }
+    
+    if (!validatePhone(form.phone)) {
+      errs.phone = 'Telefone inválido (10-11 dígitos)';
+    }
+    
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const validateStep2 = () => {
+    const errs: Record<string, string> = {};
+    
+    if (!validateCPF(form.cpf)) {
+      errs.cpf = 'CPF inválido';
+    }
+    
+    if (workHours.length === 0) {
+      errs.workHours = 'Selecione pelo menos um horário';
+    }
+    
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
 
   const handleSubmit = async () => {
-    if (workHours.length === 0) {
-      toast.error('Selecione pelo menos um horário de trabalho.');
-      return;
-    }
+    if (!validateStep2()) return;
 
     setLoading(true);
     try {
@@ -86,7 +122,7 @@ export function DelivererRegister() {
       const userId = authData.user?.id;
       if (!userId) throw new Error('Erro ao criar usuário');
 
-      // 2. Upload da foto de perfil (se fornecida)
+      // 2. Upload obrigatório da foto
       let avatarUrl: string | null = null;
       if (avatarFile) {
         try {
@@ -103,24 +139,25 @@ export function DelivererRegister() {
             avatarUrl = urlData.publicUrl;
           }
         } catch (e) {
-          console.warn('Erro ao fazer upload de foto (não crítico):', e);
+          console.warn('Erro ao fazer upload de foto:', e);
         }
       }
 
       // 3. Salvar dados na tabela users
-      const phoneClean = form.phone.replace(/\D/g, '');
+      const phoneClean = unMask(form.phone);
+      const cpfClean = unMask(form.cpf);
+      
       const userData = {
-        id:           userId,
-        email:        form.email,
-        full_name:    form.full_name,
-        phone:        phoneClean,
-        role:         'DELIVERER',
-        approved:     false,            // ← aguarda aprovação manual
-        avatar_url:   avatarUrl,
-        address:      `${form.address}, ${form.neighborhood}`,
-        city:         form.city,
-        state:        form.state,
-        work_hours:   workHours.join(', '),
+        id: userId,
+        email: form.email,
+        full_name: form.full_name,
+        phone: phoneClean,
+        cpf: cpfClean,                // ← Salvo no BD
+        role: 'DELIVERER',
+        approved: false,               // ← Aguarda aprovação manual
+        avatar_url: avatarUrl,
+        bio: '',                       // ← Para perfil tipo Instagram
+        work_hours: workHours.join(', '),
       };
 
       const { error: dbError } = await supabase.from('users').insert([userData]);
@@ -128,16 +165,16 @@ export function DelivererRegister() {
 
       // 4. Enviar notificação WhatsApp para o dono
       await sendDelivererApprovalWhatsApp({
-        name:       form.full_name,
-        phone:      form.phone,
-        email:      form.email,
-        address:    `${form.address}, ${form.neighborhood}, ${form.city}-${form.state}`,
-        workHours:  workHours.join(', '),
-        avatarUrl:  avatarUrl ?? 'Sem foto',
-        userId:     userId,
+        name: form.full_name,
+        phone: form.phone,
+        email: form.email,
+        address: '(Entregar em testes)', // ← Placeholder
+        workHours: workHours.join(', '),
+        avatarUrl: avatarUrl ?? 'Sem foto',
+        userId: userId,
       });
 
-      // 5. Mostrar tela de aguardando aprovação
+      // 5. Ir para tela de aguardando aprovação
       setStep(3);
 
     } catch (err: any) {
@@ -167,12 +204,12 @@ export function DelivererRegister() {
           </p>
           <div className="bg-slate-800 rounded-2xl p-4 text-left text-sm space-y-2 mb-6">
             <p className="text-slate-400">📋 <span className="text-white">O que acontece agora:</span></p>
-            <p className="text-slate-400">1. Seus dados chegaram no WhatsApp do responsável</p>
-            <p className="text-slate-400">2. Ele vai analisar e aprovar seu cadastro</p>
-            <p className="text-slate-400">3. Você recebe confirmação e já pode trabalhar</p>
+            <p className="text-slate-400">1. Seus dados chegaram no WhatsApp do dono</p>
+            <p className="text-slate-400">2. Ele vai aprovar seu cadastro</p>
+            <p className="text-slate-400">3. Você receberá link do grupo para enviar documentos</p>
           </div>
           <Button variant="outline" size="lg" onClick={() => setView('login')}>
-            Voltar ao início
+            Voltar
           </Button>
         </div>
       </div>
@@ -190,37 +227,74 @@ export function DelivererRegister() {
       {/* PASSO 1 — Dados pessoais */}
       {step === 1 && (
         <div className="space-y-4">
-          {/* Foto de perfil */}
-          <div className="flex flex-col items-center gap-3 mb-4">
+          {/* Foto de perfil — OBRIGATÓRIA */}
+          <div className="flex flex-col items-center gap-3 mb-6">
             <div className="relative">
-              <div className="w-24 h-24 rounded-full bg-slate-700 overflow-hidden border-2 border-slate-600">
+              <div className="w-28 h-28 rounded-full bg-slate-700 overflow-hidden border-2 border-slate-600">
                 {avatarPreview
                   ? <img src={avatarPreview} alt="avatar" className="w-full h-full object-cover" />
-                  : <div className="w-full h-full flex items-center justify-center text-4xl">👤</div>
+                  : <div className="w-full h-full flex items-center justify-center text-5xl">📷</div>
                 }
               </div>
-              <label className="absolute bottom-0 right-0 bg-[#FF6B35] rounded-full w-8 h-8 flex items-center justify-center cursor-pointer text-white text-sm hover:bg-orange-500 transition-colors">
-                📷
+              <label className="absolute bottom-0 right-0 bg-[#FF6B35] rounded-full w-10 h-10 flex items-center justify-center cursor-pointer text-white hover:bg-orange-500 transition-colors">
+                ✏️
                 <input type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
               </label>
             </div>
-            <p className="text-slate-500 text-xs">Foto de perfil (opcional)</p>
+            {errors.avatar && <p className="text-red-400 text-xs">{errors.avatar}</p>}
+            <p className="text-slate-500 text-xs">Foto de perfil <span className="text-red-400">*</span></p>
           </div>
 
-          <Input label="Nome completo *"      value={form.full_name}    onChange={e => set('full_name', e.target.value)}    error={errors.full_name}    placeholder="Ex: João Silva" />
-          <Input label="Email *"              value={form.email}        onChange={e => set('email', e.target.value)}        error={errors.email}        type="email" placeholder="seu@email.com" />
-          <Input label="Senha *"              value={form.password}     onChange={e => set('password', e.target.value)}     error={errors.password}     type="password" placeholder="Mínimo 6 caracteres" />
-          <Input label="WhatsApp / Telefone *" value={form.phone}       onChange={e => set('phone', e.target.value)}        error={errors.phone}        placeholder="(63) 9 0000-0000" />
-          <Input label="Rua e número *"       value={form.address}      onChange={e => set('address', e.target.value)}      error={errors.address}      placeholder="Ex: Rua das Flores, 123" />
-          <Input label="Bairro *"             value={form.neighborhood} onChange={e => set('neighborhood', e.target.value)} error={errors.neighborhood} placeholder="Ex: Setor Central" />
+          {/* Campos básicos */}
+          <Input 
+            label="Nome completo *" 
+            value={form.full_name} 
+            onChange={e => set('full_name', e.target.value)} 
+            error={errors.full_name} 
+            placeholder="Ex: João Silva" 
+          />
+          
+          <Input 
+            label="Email *" 
+            value={form.email} 
+            onChange={e => set('email', e.target.value)} 
+            error={errors.email} 
+            type="email" 
+            placeholder="seu@email.com" 
+          />
 
-          <div className="flex gap-3">
-            <Input label="Cidade" value={form.city}  onChange={e => set('city', e.target.value)}  className="flex-1" />
-            <Input label="Estado" value={form.state} onChange={e => set('state', e.target.value)} className="w-20" />
+          {/* Senha com toggle */}
+          <div className="relative">
+            <Input 
+              label="Senha *" 
+              value={form.password} 
+              onChange={e => set('password', e.target.value)} 
+              error={errors.password} 
+              type={showPassword ? 'text' : 'password'} 
+              placeholder="Mínimo 6 caracteres" 
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="absolute right-4 top-8 text-slate-400 hover:text-white transition-colors"
+            >
+              {showPassword ? <FaEyeSlash size={18} /> : <FaEye size={18} />}
+            </button>
           </div>
+
+          <Input 
+            label="WhatsApp *" 
+            value={form.phone} 
+            onChange={e => set('phone', e.target.value)} 
+            error={errors.phone} 
+            placeholder="(63) 9 0000-0000" 
+            maxLength="15"
+          />
 
           <Button
-            variant="primary" size="lg"
+            variant="primary" 
+            size="lg"
+            disabled={Object.keys(errors).length > 0 && !form.full_name}
             onClick={() => { if (validateStep1()) setStep(2); }}
           >
             Próximo →
@@ -228,9 +302,24 @@ export function DelivererRegister() {
         </div>
       )}
 
-      {/* PASSO 2 — Horários */}
+      {/* PASSO 2 — CPF e Horários */}
       {step === 2 && (
         <div className="space-y-4">
+          <div className="bg-slate-800 rounded-xl p-3 mb-4">
+            <p className="text-slate-400 text-sm">
+              <span className="text-white font-semibold">Passo 2/2:</span> CPF e horários de trabalho
+            </p>
+          </div>
+
+          <Input 
+            label="CPF *" 
+            value={form.cpf} 
+            onChange={e => set('cpf', e.target.value)} 
+            error={errors.cpf} 
+            placeholder="000.000.000-00" 
+            maxLength="14"
+          />
+
           <div>
             <p className="text-slate-300 font-semibold mb-1">Horários disponíveis *</p>
             <p className="text-slate-500 text-sm mb-3">Selecione quando você pode trabalhar</p>
@@ -249,6 +338,7 @@ export function DelivererRegister() {
                 </button>
               ))}
             </div>
+            {errors.workHours && <p className="text-red-400 text-xs mt-2">{errors.workHours}</p>}
           </div>
 
           <div className="flex gap-3 pt-2">
@@ -259,6 +349,7 @@ export function DelivererRegister() {
               variant="primary"
               onClick={handleSubmit}
               loading={loading}
+              disabled={!validateCPF(form.cpf) || workHours.length === 0}
               className="flex-1"
             >
               {loading ? 'Enviando...' : 'Cadastrar 🚀'}

@@ -1,269 +1,227 @@
 import { useState } from 'react';
-import { FaUser, FaEnvelope, FaPhone, FaLock, FaArrowLeft, FaCheckCircle, FaUserTie, FaEye, FaEyeSlash } from 'react-icons/fa';
+import { FaEye, FaEyeSlash } from 'react-icons/fa';
+import { supabase } from '../../lib/supabase';
 import { useAppStore } from '../../store';
-import { registerClient } from '../../services/auth.service';
-import { useToast } from '../ui/Toast';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import { validators } from '../../utils/validators';
+import { maskPhone, unMask, validatePhone } from '../../utils/masks';
+import toast from 'react-hot-toast';
 
 export function ClientRegister() {
   const { setView, setCurrentUser } = useAppStore();
-  const toast = useToast();
 
-  const [step, setStep] = useState<'form' | 'success'>('form');
   const [loading, setLoading] = useState(false);
-
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [error, setError] = useState('');
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const [form, setForm] = useState({
+    full_name: '',
+    email: '',
+    phone: '',
+    password: '',
+  });
+
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAvatarFile(file);
+    setAvatarPreview(URL.createObjectURL(file));
+  };
+
+  const set = (field: string, value: string) => {
+    let finalValue = value;
+    
+    if (field === 'phone') {
+      finalValue = maskPhone(value);
+    }
+    
+    setForm(prev => ({ ...prev, [field]: finalValue }));
+    setErrors(prev => ({ ...prev, [field]: '' }));
+  };
+
+  const validate = () => {
+    const errs: Record<string, string> = {};
+    
+    if (!avatarFile) {
+      errs.avatar = 'Foto de perfil obrigatória';
+    }
+    
+    if (!form.full_name.trim()) {
+      errs.full_name = 'Nome completo obrigatório';
+    }
+    
+    if (!validators.email(form.email)) {
+      errs.email = 'Email inválido';
+    }
+    
+    if (!validatePhone(form.phone)) {
+      errs.phone = 'Telefone inválido (10-11 dígitos)';
+    }
+    
+    if (!validators.password(form.password)) {
+      errs.password = 'Mínimo 6 caracteres';
+    }
+    
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
 
   const handleRegister = async () => {
-    if (!firstName || !lastName || !password || !confirmPassword) {
-      setError('Preencha nome, sobrenome e senha');
-      return;
-    }
-
-    if (!email && !phone) {
-      setError('Informe o e-mail ou telefone');
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      setError('As senhas não coincidem');
-      return;
-    }
-
-    if (password.length < 6) {
-      setError('A senha deve ter no mínimo 6 caracteres');
-      return;
-    }
+    if (!validate()) return;
 
     setLoading(true);
-    setError('');
-
     try {
-      const phoneDigits = (phone || '').replace(/\D/g, '');
-      const user = await registerClient({
-        email: email || `cliente-${Date.now()}@zelivery.com`,
-        password,
-        fullName: `${firstName} ${lastName}`,
-        phone: phoneDigits,
+      // 1. Criar conta no Supabase Auth
+      const { data: authData, error: authError } = await supabase.auth.signUp({
+        email: form.email,
+        password: form.password,
       });
-      setCurrentUser(user);
-      toast('Cadastro realizado com sucesso!', 'success');
-      setStep('success');
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Erro ao registrar';
-      setError(message);
-      toast(message, 'error');
+
+      if (authError) throw authError;
+      const userId = authData.user?.id;
+      if (!userId) throw new Error('Erro ao criar usuário');
+
+      // 2. Upload da foto
+      let avatarUrl: string | null = null;
+      if (avatarFile) {
+        try {
+          const ext = avatarFile.name.split('.').pop();
+          const path = `avatars/${userId}.${ext}`;
+          const { error: uploadError } = await supabase.storage
+            .from('avatars')
+            .upload(path, avatarFile, { upsert: true });
+
+          if (!uploadError) {
+            const { data: urlData } = supabase.storage
+              .from('avatars')
+              .getPublicUrl(path);
+            avatarUrl = urlData.publicUrl;
+          }
+        } catch (e) {
+          console.warn('Erro ao fazer upload de foto:', e);
+        }
+      }
+
+      // 3. Salvar dados
+      const phoneClean = unMask(form.phone);
+      const userData = {
+        id: userId,
+        email: form.email,
+        full_name: form.full_name,
+        phone: phoneClean,
+        role: 'CLIENT',
+        avatar_url: avatarUrl,
+        bio: '',  // ← Para perfil tipo Instagram
+        approved: true,  // ← Cliente já é ativo
+      };
+
+      const { error: dbError } = await supabase.from('users').insert([userData]);
+      if (dbError) throw dbError;
+
+      // 4. Ir para dashboard
+      toast.success('Cadastro realizado com sucesso!');
+      setView('client-dashboard');
+
+    } catch (err: any) {
+      console.error(err);
+      if (err.message?.includes('already registered')) {
+        toast.error('Este email já está cadastrado.');
+      } else if (err.message?.includes('duplicate')) {
+        toast.error('Este email já existe. Tente outro.');
+      } else {
+        toast.error('Erro no cadastro. Tente novamente.');
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  // Formatters
-  const formatPhone = (value: string) => {
-    const d = value.replace(/\D/g, '');
-    if (d.length <= 2) return d;
-    if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-    if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
-    return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7, 11)}`;
-  };
-
-  
-
-  const handleEnterDashboard = () => {
-    setView('client-dashboard');
-  };
-
-  if (step === 'success') {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center p-4">
-        <div className="w-full max-w-md text-center">
-          <div className="bg-white/5 backdrop-blur-sm border border-white/10 rounded-3xl p-8">
-            <div className="w-20 h-20 rounded-full bg-green-500/20 flex items-center justify-center mx-auto mb-6">
-              <FaCheckCircle className="w-10 h-10 text-green-400" />
-            </div>
-            <h2 className="text-3xl font-black text-white mb-3">Bem-vindo!</h2>
-            <p className="text-base text-slate-300 mb-2">
-              Seu cadastro foi realizado com sucesso na <span className="text-primary font-bold">Zelivery</span>!
-            </p>
-            <p className="text-base text-slate-400 mb-8">
-              Agora você pode solicitar entregas sustentáveis de bicicleta.
-            </p>
-
-            <button
-              onClick={handleEnterDashboard}
-              className="w-full py-4 bg-gradient-to-r from-primary to-orange-600 rounded-2xl font-black text-white shadow-lg shadow-primary/30 hover:shadow-xl hover:shadow-primary/40 transition-all flex items-center justify-center gap-2"
-            >
-              <FaUserTie className="w-5 h-5" />
-              ACESSAR MEU PAINEL
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-lg">
-        {/* Back */}
-        <button
-          onClick={() => setView('landing')}
-          className="flex items-center gap-2 text-slate-400 hover:text-white mb-6 transition-colors"
-        >
-          <FaArrowLeft className="w-4 h-4" />
-          <span className="text-base font-semibold">Voltar</span>
-        </button>
+    <div className="min-h-screen bg-[#0f172a] p-4 max-w-lg mx-auto">
+      <button onClick={() => setView('landing')} className="text-slate-400 mb-4 flex items-center gap-2 hover:text-white">
+        ← Voltar
+      </button>
+      <h1 className="text-2xl font-black text-white mb-1">Solicite Entregas</h1>
+      <p className="text-slate-400 text-sm mb-6">Cadastre-se como cliente da Zelivery</p>
 
-        {/* Card */}
-        <div className="bg-white/5 backdrop-blur-sm border border-white/10 rounded-3xl p-8">
-          {/* Header */}
-          <div className="text-center mb-8">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary to-orange-600 flex items-center justify-center mx-auto mb-4">
-              <FaUserTie className="w-8 h-8 text-white" />
+      <div className="space-y-4">
+        {/* Foto de perfil — OBRIGATÓRIA */}
+        <div className="flex flex-col items-center gap-3 mb-6">
+          <div className="relative">
+            <div className="w-28 h-28 rounded-full bg-slate-700 overflow-hidden border-2 border-slate-600">
+              {avatarPreview
+                ? <img src={avatarPreview} alt="avatar" className="w-full h-full object-cover" />
+                : <div className="w-full h-full flex items-center justify-center text-5xl">📷</div>
+              }
             </div>
-            <h1 className="text-3xl font-black text-white">Cadastro de Cliente</h1>
-            <p className="text-base text-slate-300 mt-1">Solicite entregas sustentáveis de bicicleta</p>
+            <label className="absolute bottom-0 right-0 bg-[#FF6B35] rounded-full w-10 h-10 flex items-center justify-center cursor-pointer text-white hover:bg-orange-500 transition-colors">
+              ✏️
+              <input type="file" accept="image/*" className="hidden" onChange={handleAvatarChange} />
+            </label>
           </div>
-
-          {/* Form */}
-          <div className="space-y-4">
-            {/* Register Form */}
-            <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="flex items-center gap-2 text-base font-bold text-slate-300 mb-2">
-                      <FaUser className="w-3.5 h-3.5 text-primary" />
-                      Nome
-                    </label>
-                    <input
-                      type="text"
-                      value={firstName}
-                      onChange={(e) => setFirstName(e.target.value)}
-                      placeholder="Seu nome"
-                      className="w-full px-4 py-3 bg-white/5 border-2 border-white/10 rounded-2xl text-white placeholder-slate-500 focus:border-primary focus:bg-white/10 outline-none transition-all"
-                    />
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 text-base font-bold text-slate-300 mb-2">
-                      <FaUser className="w-3.5 h-3.5 text-primary" />
-                      Sobrenome
-                    </label>
-                    <input
-                      type="text"
-                      value={lastName}
-                      onChange={(e) => setLastName(e.target.value)}
-                      placeholder="Seu sobrenome"
-                      className="w-full px-4 py-3 bg-white/5 border-2 border-white/10 rounded-2xl text-white placeholder-slate-500 focus:border-primary focus:bg-white/10 outline-none transition-all"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="flex items-center gap-2 text-base font-bold text-slate-300 mb-2">
-                    <FaEnvelope className="w-3.5 h-3.5 text-primary" />
-                    E-mail (opcional)
-                  </label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="seu@email.com"
-                    className="w-full px-4 py-3 bg-white/5 border-2 border-white/10 rounded-2xl text-white placeholder-slate-500 focus:border-primary focus:bg-white/10 outline-none transition-all"
-                  />
-                </div>
-
-                <div>
-                  <label className="flex items-center gap-2 text-base font-bold text-slate-300 mb-2">
-                    <FaPhone className="w-3.5 h-3.5 text-primary" />
-                    Telefone/WhatsApp (opcional)
-                  </label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(formatPhone(e.target.value))}
-                    placeholder="(63) 99999-0000"
-                    className="w-full px-4 py-3 bg-white/5 border-2 border-white/10 rounded-2xl text-white placeholder-slate-500 focus:border-primary focus:bg-white/10 outline-none transition-all"
-                  />
-                  <p className="text-xs text-slate-400 mt-1">Informe e-mail ou telefone</p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="flex items-center gap-2 text-base font-bold text-slate-300 mb-2">
-                      <FaLock className="w-3.5 h-3.5 text-primary" />
-                      Senha
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••"
-                        className="w-full px-4 py-3 bg-white/5 border-2 border-white/10 rounded-2xl text-white placeholder-slate-500 focus:border-primary focus:bg-white/10 outline-none transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((s) => !s)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-white/80"
-                        aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                      >
-                        {showPassword ? <FaEyeSlash /> : <FaEye />}
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="flex items-center gap-2 text-base font-bold text-slate-300 mb-2">
-                      <FaLock className="w-3.5 h-3.5 text-primary" />
-                      Confirmar
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showConfirmPassword ? 'text' : 'password'}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="••••••"
-                        className="w-full px-4 py-3 bg-white/5 border-2 border-white/10 rounded-2xl text-white placeholder-slate-500 focus:border-primary focus:bg-white/10 outline-none transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((s) => !s)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-white/80"
-                        aria-label={showConfirmPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                      >
-                        {showConfirmPassword ? <FaEyeSlash /> : <FaEye />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {error && (
-                  <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-3 text-center">
-                    <p className="text-sm text-red-400 font-semibold">{error}</p>
-                  </div>
-                )}
-
-                <button
-                  onClick={handleRegister}
-                  disabled={loading}
-                  className="w-full py-4 bg-gradient-to-r from-primary to-orange-600 rounded-2xl font-black text-white shadow-lg shadow-primary/30 hover:shadow-xl hover:shadow-primary/40 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed mt-2"
-                >
-                  {loading ? (
-                    <span className="animate-pulse">Cadastrando...</span>
-                  ) : (
-                    <>
-                      <FaUserTie className="w-5 h-5" />
-                      CADASTRAR COMO CLIENTE
-                    </>
-                  )}
-                  </button>
-          </div>
+          {errors.avatar && <p className="text-red-400 text-xs">{errors.avatar}</p>}
+          <p className="text-slate-500 text-xs">Foto de perfil <span className="text-red-400">*</span></p>
         </div>
+
+        {/* Campos */}
+        <Input 
+          label="Nome completo *" 
+          value={form.full_name} 
+          onChange={e => set('full_name', e.target.value)} 
+          error={errors.full_name} 
+          placeholder="Ex: Maria Silva" 
+        />
+
+        <Input 
+          label="Email *" 
+          value={form.email} 
+          onChange={e => set('email', e.target.value)} 
+          error={errors.email} 
+          type="email" 
+          placeholder="seu@email.com" 
+        />
+
+        <Input 
+          label="WhatsApp *" 
+          value={form.phone} 
+          onChange={e => set('phone', e.target.value)} 
+          error={errors.phone} 
+          placeholder="(63) 9 0000-0000" 
+          maxLength="15"
+        />
+
+        {/* Senha com toggle */}
+        <div className="relative">
+          <Input 
+            label="Senha *" 
+            value={form.password} 
+            onChange={e => set('password', e.target.value)} 
+            error={errors.password} 
+            type={showPassword ? 'text' : 'password'} 
+            placeholder="Mínimo 6 caracteres" 
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword(!showPassword)}
+            className="absolute right-4 top-8 text-slate-400 hover:text-white transition-colors"
+          >
+            {showPassword ? <FaEyeSlash size={18} /> : <FaEye size={18} />}
+          </button>
+        </div>
+
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={handleRegister}
+          loading={loading}
+          disabled={!form.full_name || !form.email || !form.phone || !form.password || !avatarFile}
+          className="w-full"
+        >
+          {loading ? 'Cadastrando...' : 'Cadastrar como Cliente'}
+        </Button>
       </div>
     </div>
   );
