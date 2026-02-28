@@ -67,7 +67,7 @@ export async function loginUser(email: string, password: string): Promise<User> 
   // Buscar dados completos da tabela users
   const { data: userData, error: userError } = await supabase
     .from('users')
-    .select('*')
+    .select('id, email, full_name, phone, role, approved, avatar_url, address, cpf, bio, completed_orders, work_hours, rating')
     .eq('id', data.user.id)
     .single();
 
@@ -282,7 +282,7 @@ export async function getCurrentSession(): Promise<User | null> {
   // Buscar dados completos da tabela users
   const { data: userData, error } = await supabase
     .from('users')
-    .select('*')
+    .select('id, email, full_name, phone, role, approved, avatar_url, address, cpf, bio, completed_orders, work_hours, rating')
     .eq('id', data.session.user.id)
     .single();
 
