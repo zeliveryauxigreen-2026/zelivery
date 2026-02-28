@@ -132,7 +132,15 @@ export function ClientRegister() {
       const { error: dbError } = await supabase.from('users').insert([userData] as any);
       if (dbError) throw dbError;
 
-      // 4. Ir para dashboard
+      // 4. Login automático após cadastro
+      const { error: loginError } = await supabase.auth.signInWithPassword({
+        email: form.email,
+        password: form.password,
+      });
+
+      if (loginError) throw loginError;
+
+      // 5. Ir para dashboard
       toast.success('Cadastro realizado com sucesso!');
       setView('client-dashboard');
 
