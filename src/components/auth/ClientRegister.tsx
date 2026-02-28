@@ -8,8 +8,19 @@ import { validators } from '../../utils/validators';
 import { maskPhone, unMask, validatePhone } from '../../utils/masks';
 import toast from 'react-hot-toast';
 
+interface ClientUserData {
+  id: string;
+  email: string;
+  full_name: string;
+  phone: string;
+  role: 'CLIENT';
+  avatar_url: string | null;
+  bio: string;
+  approved: boolean;
+}
+
 export function ClientRegister() {
-  const { setView, setCurrentUser } = useAppStore();
+  const { setView } = useAppStore();
 
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -107,7 +118,7 @@ export function ClientRegister() {
 
       // 3. Salvar dados
       const phoneClean = unMask(form.phone);
-      const userData = {
+      const userData: ClientUserData = {
         id: userId,
         email: form.email,
         full_name: form.full_name,
@@ -118,7 +129,7 @@ export function ClientRegister() {
         approved: true,  // ← Cliente já é ativo
       };
 
-      const { error: dbError } = await supabase.from('users').insert([userData]);
+      const { error: dbError } = await supabase.from('users').insert([userData] as any);
       if (dbError) throw dbError;
 
       // 4. Ir para dashboard
@@ -190,7 +201,7 @@ export function ClientRegister() {
           onChange={e => set('phone', e.target.value)} 
           error={errors.phone} 
           placeholder="(63) 9 0000-0000" 
-          maxLength="15"
+          maxLength={15}
         />
 
         {/* Senha com toggle */}
