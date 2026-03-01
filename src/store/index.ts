@@ -3,56 +3,57 @@ import { persist } from 'zustand/middleware';
 import type { User, Ride, AppView } from '../types';
 
 interface AppState {
-  // Navigation
-  view: AppView;
+  view:    AppView;
   setView: (view: AppView) => void;
 
-  // Auth
-  currentUser: User | null;
+  currentUser:    User | null;
   setCurrentUser: (user: User | null) => void;
-  clearSession: () => void;
+  clearSession:   () => void;
 
-  // Rides
-  rides: Ride[];
-  setRides: (rides: Ride[]) => void;
-  addRide: (ride: Ride) => void;
-  updateRide: (id: string, updates: Partial<Ride>) => void;
-  currentRideId: string | null;
+  rides:        Ride[];
+  setRides:     (rides: Ride[]) => void;
+  addRide:      (ride: Ride) => void;
+  updateRide:   (id: string, updates: Partial<Ride>) => void;
+  currentRideId:    string | null;
   setCurrentRideId: (id: string | null) => void;
 
-  // Loading
-  isLoading: boolean;
+  isLoading:    boolean;
   setIsLoading: (loading: boolean) => void;
+
+  // Flag que bloqueia o onAuthStateChange de sobrescrever currentUser
+  // durante fluxos de registro onde a role é setada manualmente
+  suppressAuthRedirect: boolean;
+  setSuppressAuthRedirect: (v: boolean) => void;
 }
 
 export const useAppStore = create<AppState>()(
   persist(
     (set) => ({
-      view: 'landing',
+      view:    'landing',
       setView: (view) => set({ view }),
 
-      currentUser: null,
+      currentUser:    null,
       setCurrentUser: (user) => set({ currentUser: user }),
-      clearSession: () => set({ currentUser: null, view: 'landing', rides: [] }),
+      clearSession:   () => set({ currentUser: null, view: 'landing', rides: [], currentRideId: null }),
 
-      rides: [],
+      rides:    [],
       setRides: (rides) => set({ rides }),
-      addRide: (ride) => set((state) => ({ rides: [ride, ...state.rides] })),
+      addRide:  (ride)  => set(s => ({ rides: [ride, ...s.rides] })),
       updateRide: (id, updates) =>
-        set((state) => ({
-          rides: state.rides.map((r) => (r.id === id ? { ...r, ...updates } : r)),
-        })),
-      currentRideId: null,
+        set(s => ({ rides: s.rides.map(r => r.id === id ? { ...r, ...updates } : r) })),
+      currentRideId:    null,
       setCurrentRideId: (id) => set({ currentRideId: id }),
 
-      isLoading: false,
+      isLoading:    false,
       setIsLoading: (loading) => set({ isLoading: loading }),
+
+      suppressAuthRedirect: false,
+      setSuppressAuthRedirect: (v) => set({ suppressAuthRedirect: v }),
     }),
     {
-      name: 'zelivery-store',
+      name: 'zelivery-storage',
       partialize: (state) => ({
-        currentUser: state.currentUser,
-        rides: state.rides,
+        currentRideId: state.currentRideId,
       }),
     }
   )

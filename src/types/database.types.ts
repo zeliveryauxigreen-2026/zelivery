@@ -20,17 +20,24 @@ export interface Database {
         Row: {
           id: string;
           client_id: string;
+          client_name: string;
+          client_phone: string;
           deliverer_id: string | null;
           origin: string;
+          origin_lat: number;
+          origin_lng: number;
           destination: string;
+          dest_lat: number;
+          dest_lng: number;
           cargo_type: string;
           cargo_description: string | null;
-          status: 'pending' | 'accepted' | 'in_transit' | 'delivered' | 'cancelled';
-          price: number;
           distance_km: number;
-          duration_minutes: number;
-          platform_fee: number;
+          duration_min: number;
+          route_polyline: string;
+          status: 'pending' | 'accepted' | 'collected' | 'in_transit' | 'delivered' | 'cancelled' | 'completed';
+          value: number;
           deliverer_earning: number;
+          platform_fee: number;
           confirmation_code: string | null;
           created_at: string;
           updated_at: string;

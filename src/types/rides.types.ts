@@ -1,5 +1,6 @@
 export type CargoType =
   | 'Pedidos'
+  | 'Entrega somente de pedidos'
   | 'Encomendas'
   | 'Outros'
   | 'Comida caseira'

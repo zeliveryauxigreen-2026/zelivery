@@ -1,93 +1,70 @@
 import { supabase } from '../lib/supabase';
 import { rideToDatabase, rideFromDatabase } from '../lib/mappers';
-import { USE_MOCK, USE_MAPS_API } from '../config/integrations';
-import * as googleMaps from './googleMaps';
+import { USE_MOCK } from '../config/integrations';
 import { useAppStore } from '../store';
 import type { Ride, CreateRideData, RideStatus } from '../types';
 
+// ─── Criar corrida ─────────────────────────────────────────────────────────────
 export async function createRide(data: CreateRideData): Promise<Ride> {
   const ride: Ride = {
-    id: `ride-${Date.now()}`,
-    clientId: data.clientId,
-    clientName: data.clientName,
-    clientPhone: data.clientPhone,
-    origin: data.origin,
-    originLat: undefined,
-    originLng: undefined,
-    destination: data.destination,
-    destLat: undefined,
-    destLng: undefined,
-    cargoType: data.cargoType,
-    description: data.cargoDescription,
-    distance: data.distance,
-    duration: data.duration,
-    value: data.price,
-    delivererEarnings: data.price * 0.85,
-    platformFee: data.price * 0.15,
-    status: 'pending',
+    id:               `ride-${Date.now()}`,
+    clientId:         data.clientId,
+    clientName:       data.clientName,
+    clientPhone:      data.clientPhone,
+    origin:           data.origin,
+    destination:      data.destination,
+    cargoType:        data.cargoType,
+    description:      data.cargoDescription,
+    distance:         data.distance,
+    duration:         data.duration,
+    value:            data.price,
+    delivererEarnings: Math.round(data.price * 0.85 * 100) / 100,
+    platformFee:       Math.round(data.price * 0.15 * 100) / 100,
+    status:           'pending',
     confirmationCode: String(Math.floor(1000 + Math.random() * 9000)),
-    createdAt: new Date().toISOString(),
+    createdAt:        new Date().toISOString(),
   };
 
-  if (!USE_MOCK && USE_MAPS_API) {
-    try {
-      const og = await googleMaps.geocodeAddressGoogle(data.origin);
-      const dg = await googleMaps.geocodeAddressGoogle(data.destination);
-      if (og) {
-        ride.originLat = og.lat;
-        ride.originLng = og.lng;
-        ride.origin = og.address || ride.origin;
-      }
-      if (dg) {
-        ride.destLat = dg.lat;
-        ride.destLng = dg.lng;
-        ride.destination = dg.address || ride.destination;
-      }
-    } catch {
-      // geocoding falhou, continua sem coordenadas
-    }
-  }
-
   if (USE_MOCK) {
-    const allRides = useAppStore.getState().rides;
-    useAppStore.setState({ rides: [ride, ...allRides] });
+    useAppStore.setState(s => ({ rides: [ride, ...s.rides] }));
     return ride;
   }
 
-  const dbRide = rideToDatabase(ride);
-  const { id: _id, ...dbRideWithoutId } = dbRide as any;
-
+  const { id: _id, createdAt: _c, ...dbData } = rideToDatabase(ride) as any;
   const { data: newRide, error } = await (supabase as any)
-    .from('rides')
-    .insert([dbRideWithoutId])
-    .select()
-    .single();
+    .from('rides').insert([dbData]).select().single();
 
   if (error) throw new Error(error.message);
   return rideFromDatabase(newRide);
 }
 
+// ─── Buscar corridas disponíveis ──────────────────────────────────────────────
 export async function fetchAvailableRides(): Promise<Ride[]> {
   if (USE_MOCK) {
-    const allRides = useAppStore.getState().rides;
-    return allRides.filter((r: Ride) => r.status === 'pending');
+    return useAppStore.getState().rides.filter(r => r.status === 'pending');
   }
 
   const { data, error } = await supabase
-    .from('rides')
-    .select('*')
-    .eq('status', 'pending')
+    .from('rides').select('*').eq('status', 'pending')
     .order('created_at', { ascending: false });
 
   if (error) throw new Error(error.message);
   return (data || []).map(rideFromDatabase);
 }
 
-export async function acceptRide(rideId: string, delivererId: string): Promise<Ride | void> {
+// ─── Aceitar corrida ──────────────────────────────────────────────────────────
+export async function acceptRide(
+  rideId:        string,
+  delivererId:   string,
+  delivererName: string,
+  delivererPhone: string
+): Promise<void> {
   if (USE_MOCK) {
-    useAppStore.setState((state: any) => ({
-      rides: state.rides.map((r: Ride) =>
-        r.id === rideId ? { ...r, status: 'accepted', delivererId } : r
+    useAppStore.setState(s => ({
+      rides: s.rides.map(r =>
+        r.id === rideId
+          ? { ...r, status: 'accepted' as RideStatus, delivererId, delivererName, delivererPhone }
+          : r
       ),
     }));
     return;
@@ -96,232 +73,124 @@ export async function acceptRide(rideId: string, delivererId: string): Promise<R
   const { error } = await (supabase as any)
     .from('rides')
     .update({
-      status: 'accepted',
-      deliverer_id: delivererId,
-      updated_at: new Date().toISOString(),
-    } as any)
-    .eq('id', rideId);
+      status:          'accepted',
+      deliverer_id:    delivererId,
+      deliverer_name:  delivererName,
+      deliverer_phone: delivererPhone,
+      accepted_at:     new Date().toISOString(),
+    })
+    .eq('id', rideId)
+    .eq('status', 'pending'); // aceite atômico — evita duplo aceite
 
   if (error) throw new Error(error.message);
 
-  useAppStore.setState((state: any) => ({
-    rides: state.rides.map((r: Ride) =>
-      r.id === rideId ? { ...r, status: 'accepted', delivererId } : r
+  useAppStore.setState(s => ({
+    rides: s.rides.map(r =>
+      r.id === rideId
+        ? { ...r, status: 'accepted' as RideStatus, delivererId, delivererName, delivererPhone }
+        : r
     ),
   }));
 }
 
+// ─── Atualizar status ─────────────────────────────────────────────────────────
 export async function updateRideStatus(rideId: string, status: RideStatus): Promise<void> {
   if (USE_MOCK) {
-    useAppStore.setState((state: any) => ({
-      rides: state.rides.map((r: Ride) => (r.id === rideId ? { ...r, status } : r)),
+    useAppStore.setState(s => ({
+      rides: s.rides.map(r => r.id === rideId ? { ...r, status } : r),
     }));
     return;
   }
 
+  const extra: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (status === 'collected') extra.collected_at = extra.updated_at;
+  if (status === 'delivered') extra.delivered_at = extra.updated_at;
+  if (status === 'cancelled') extra.cancelled_at = extra.updated_at;
+
   const { error } = await (supabase as any)
-    .from('rides')
-    .update({ status } as any)
-    .eq('id', rideId);
+    .from('rides').update({ status, ...extra }).eq('id', rideId);
 
   if (error) throw new Error(error.message);
 
-  useAppStore.setState((state: any) => ({
-    rides: state.rides.map((r: Ride) => (r.id === rideId ? { ...r, status } : r)),
+  useAppStore.setState(s => ({
+    rides: s.rides.map(r => r.id === rideId ? { ...r, status } : r),
   }));
 }
 
-export async function updateDelivererLocation(
-  rideId: string,
-  lat: number,
-  lng: number
-): Promise<void> {
-  const entry = { lat, lng, timestamp: Date.now() };
-
-  if (USE_MOCK) {
-    useAppStore.setState((state: any) => ({
-      rides: state.rides.map((r: Ride) =>
-        r.id === rideId
-          ? { ...r, delivererLocations: [...(r.delivererLocations || []), entry] }
-          : r
-      ),
-    }));
-    return;
-  }
-
-  try {
-    const { data: existing, error: fetchErr } = await (supabase as any)
-      .from('rides')
-      .select('deliverer_locations')
-      .eq('id', rideId)
-      .single();
-
-    if (fetchErr) throw fetchErr;
-
-    const currentArr = (existing?.deliverer_locations as any[]) || [];
-    const newArr = [...currentArr, entry];
-
-    const { error } = await (supabase as any)
-      .from('rides')
-      .update({
-        deliverer_locations: newArr,
-        updated_at: new Date().toISOString(),
-      } as any)
-      .eq('id', rideId);
-
-    if (error) throw error;
-  } catch {
-    // falha silenciosa no tracking
-  }
-}
-
+// ─── Buscar corridas do usuário ───────────────────────────────────────────────
 export async function fetchRidesByUser(
   userId: string,
   userRole: 'CLIENT' | 'DELIVERER'
 ): Promise<Ride[]> {
   if (USE_MOCK) {
-    const allRides = useAppStore.getState().rides;
-    if (userRole === 'CLIENT') {
-      return allRides.filter((r: Ride) => r.clientId === userId);
-    } else {
-      return allRides.filter((r: Ride) => r.delivererId === userId);
-    }
+    const all = useAppStore.getState().rides;
+    return userRole === 'CLIENT'
+      ? all.filter(r => r.clientId    === userId)
+      : all.filter(r => r.delivererId === userId);
   }
 
   const column = userRole === 'CLIENT' ? 'client_id' : 'deliverer_id';
   const { data, error } = await supabase
-    .from('rides')
-    .select('*')
-    .eq(column, userId)
+    .from('rides').select('*').eq(column, userId)
     .order('created_at', { ascending: false });
 
   if (error) throw new Error(error.message);
   return (data || []).map(rideFromDatabase);
 }
 
+// ─── Subscribe: corridas disponíveis ─────────────────────────────────────────
 export function subscribeToAvailableRides(callback: (rides: Ride[]) => void): () => void {
   if (USE_MOCK) {
-    callback(useAppStore.getState().rides.filter((r: Ride) => r.status === 'pending'));
-
-    const unsubscribe = useAppStore.subscribe((state) => {
-      const available = state.rides.filter((r: Ride) => r.status === 'pending');
-      callback(available);
+    callback(useAppStore.getState().rides.filter(r => r.status === 'pending'));
+    return useAppStore.subscribe(s => {
+      callback(s.rides.filter(r => r.status === 'pending'));
     });
-
-    return unsubscribe;
   }
 
   const channel = supabase
     .channel('available_rides')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'rides' },
-      () => {
-        fetchAvailableRides().then(callback).catch(() => {});
-      }
-    )
+    .on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'rides',
+      // Filtra só corridas pending — evita refetch desnecessário para
+      // mudanças em corridas já aceitas/entregues/canceladas
+      filter: 'status=eq.pending',
+    }, () => {
+      fetchAvailableRides().then(callback).catch(() => {});
+    })
     .subscribe();
 
   fetchAvailableRides().then(callback).catch(() => {});
-
-  return () => {
-    channel.unsubscribe();
-  };
+  return () => { channel.unsubscribe(); };
 }
 
+// ─── Subscribe: corrida específica ───────────────────────────────────────────
 export function subscribeToRide(
   rideId: string,
   callback: (ride: Ride | null) => void
 ): () => void {
   if (USE_MOCK) {
-    const allRides = useAppStore.getState().rides as Ride[];
-    callback(allRides.find((x) => x.id === rideId) || null);
-
-    const unsubscribe = useAppStore.subscribe((state) => {
-      const r = (state.rides as Ride[]).find((x) => x.id === rideId) || null;
-      callback(r);
+    callback(useAppStore.getState().rides.find(r => r.id === rideId) || null);
+    return useAppStore.subscribe(s => {
+      callback(s.rides.find(r => r.id === rideId) || null);
     });
-
-    return unsubscribe;
   }
+
+  const fetchRide = async () => {
+    const { data, error } = await supabase
+      .from('rides').select('*').eq('id', rideId).single();
+    if (!error && data) callback(rideFromDatabase(data));
+  };
 
   const channel = supabase
     .channel(`ride_${rideId}`)
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'rides', filter: `id=eq.${rideId}` },
-      async () => {
-        try {
-          const { data, error } = await supabase
-            .from('rides')
-            .select('*')
-            .eq('id', rideId)
-            .single();
-          if (error) throw error;
-          callback(rideFromDatabase(data));
-        } catch {
-          // falha silenciosa
-        }
-      }
-    )
+    .on('postgres_changes', {
+      event: '*', schema: 'public', table: 'rides',
+      filter: `id=eq.${rideId}`,
+    }, fetchRide)
     .subscribe();
 
-  (async () => {
-    try {
-      const { data, error } = await supabase
-        .from('rides')
-        .select('*')
-        .eq('id', rideId)
-        .single();
-      if (!error && data) callback(rideFromDatabase(data));
-    } catch {
-      // falha silenciosa
-    }
-  })();
-
-  return () => {
-    channel.unsubscribe();
-  };
-}
-
-/**
- * Apenas para desenvolvimento!
- * Limpa todas as corridas de um usuário após confirmação
- */
-export async function clearTestData(userId: string): Promise<boolean> {
-  if (USE_MOCK) {
-    const confirmed = window.confirm(
-      '⚠️ Tem certeza? Isso vai deletar TODAS as suas corridas de teste.\n\nEssa ação é irreversível!'
-    );
-    if (!confirmed) return false;
-
-    useAppStore.setState((state: any) => ({
-      rides: state.rides.filter((r: Ride) => r.clientId !== userId),
-    }));
-    return true;
-  }
-
-  const confirmed = window.confirm(
-    '⚠️ Tem certeza? Isso vai deletar TODAS as suas corridas de teste no banco de dados.\n\nEssa ação é irreversível!'
-  );
-  if (!confirmed) return false;
-
-  try {
-    const { error } = await supabase
-      .from('rides')
-      .delete()
-      .eq('clientId', userId);
-
-    if (error) throw error;
-    
-    // Atualiza estado local também
-    useAppStore.setState((state: any) => ({
-      rides: state.rides.filter((r: Ride) => r.clientId !== userId),
-    }));
-    
-    return true;
-  } catch (err) {
-    console.error('Erro ao limpar dados:', err);
-    throw err;
-  }
+  fetchRide();
+  return () => { channel.unsubscribe(); };
 }

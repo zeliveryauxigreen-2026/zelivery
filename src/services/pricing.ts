@@ -1,31 +1,29 @@
 import type { PriceBreakdown } from '../types';
 import { supabase } from '../lib/supabase';
 
-// Constantes padrão (fallback local)
-const DEFAULT_BASE_FEE = 4.0;
-const DEFAULT_FEE_PER_KM = 2.0;
-const DEFAULT_MIN_VALUE = 6.0;
-const DEFAULT_PLATFORM_PCT = 0.15;
-const DEFAULT_MAX_VALUE = 60.0;
-
-// Cache local (evitar busca repetida)
-let cachedConfig: PricingConfig | null = null;
-let cacheTime = 0;
-const CACHE_TTL = 5 * 60 * 1000; // 5 minutos
-
 interface PricingConfig {
-  base_fee: number;
-  fee_per_km: number;
-  min_value: number;
-  max_value: number;
+  base_fee:     number;
+  fee_per_km:   number;
+  min_value:    number;
+  max_value:    number;
   platform_pct: number;
 }
 
+const DEFAULTS: PricingConfig = {
+  base_fee:     4.0,
+  fee_per_km:   2.0,
+  min_value:    6.0,
+  max_value:    60.0,
+  platform_pct: 0.15,
+};
+
+// Cache 5 minutos
+let cachedConfig: PricingConfig | null = null;
+let cacheTime = 0;
+const CACHE_TTL = 5 * 60 * 1000;
+
 async function getPricingConfig(): Promise<PricingConfig> {
-  const now = Date.now();
-  if (cachedConfig && (now - cacheTime) < CACHE_TTL) {
-    return cachedConfig;
-  }
+  if (cachedConfig && Date.now() - cacheTime < CACHE_TTL) return cachedConfig;
 
   try {
     const { data, error } = await supabase
@@ -37,59 +35,34 @@ async function getPricingConfig(): Promise<PricingConfig> {
 
     if (!error && data) {
       cachedConfig = data;
-      cacheTime = now;
+      cacheTime = Date.now();
       return data;
     }
-  } catch (err) {
-    console.warn('Usando config de preços padrão (fallback)', err);
+  } catch {
+    // usa defaults
   }
 
-  return {
-    base_fee: DEFAULT_BASE_FEE,
-    fee_per_km: DEFAULT_FEE_PER_KM,
-    min_value: DEFAULT_MIN_VALUE,
-    max_value: DEFAULT_MAX_VALUE,
-    platform_pct: DEFAULT_PLATFORM_PCT,
-  };
+  return DEFAULTS;
 }
 
+// Sincronizado com CargoType em types/index.ts
+// Pedidos: desativado por enquanto, usa multiplicador padrão
 export const CARGO_MULTIPLIERS: Record<string, number> = {
-  'Comida caseira': 1.0,
-  'Remédio': 1.0,
-  'Documento': 0.8,
-  'Presente': 1.1,
-  'Roupa': 1.0,
-  'Chave / Objeto pequeno': 0.8,
-  'Encomenda': 1.2,
-  'Frágil': 1.4,
-  'Outros': 1.0,
+  'Encomenda': 1.0,  // padrão
+  'Outros':    1.0,  // padrão
+  'Pedidos':   1.0,  // em breve — mesmo preço por enquanto
 };
 
-export async function calculateRidePrice(distanceKm: number, cargoType: string): Promise<PriceBreakdown> {
-  const cfg = await getPricingConfig();
-  
-  const baseFare = cfg.base_fee;
-  const distanceFare = distanceKm * cfg.fee_per_km;
+export async function calculateRidePrice(
+  distanceKm: number,
+  cargoType:  string
+): Promise<PriceBreakdown> {
+  const cfg        = await getPricingConfig();
   const multiplier = CARGO_MULTIPLIERS[cargoType] ?? 1.0;
+  const subtotal   = (cfg.base_fee + distanceKm * cfg.fee_per_km) * multiplier;
+  const total      = Math.max(cfg.min_value, Math.min(cfg.max_value, subtotal));
+  const platformFee      = Math.round(total * cfg.platform_pct * 100) / 100;
+  const delivererEarning = Math.round((total - platformFee) * 100) / 100;
 
-  const subtotal = (baseFare + distanceFare) * multiplier;
-  const totalPrice = Math.max(cfg.min_value, Math.min(cfg.max_value, subtotal));
-
-  const platformFee = Math.round(totalPrice * cfg.platform_pct * 100) / 100;
-  const delivererEarning = Math.round((totalPrice - platformFee) * 100) / 100;
-
-  return {
-    subtotal,
-    platformFee,
-    delivererEarning,
-    total: totalPrice,
-    distanceKm,
-  };
-}
-
-export function formatCurrency(value: number): string {
-  return new Intl.NumberFormat('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  }).format(value);
+  return { subtotal, platformFee, delivererEarning, total, distanceKm };
 }

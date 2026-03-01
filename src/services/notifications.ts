@@ -38,8 +38,8 @@ export function sendNotification(
   if (Notification.permission === 'granted') {
     try {
       new Notification(title, {
-        icon: '/favicon.ico',
-        badge: '/favicon.ico',
+        icon: '/favicon.svg',
+        badge: '/favicon.svg',
         tag: 'zelivery-notification',
         requireInteraction: false,
         ...options,
